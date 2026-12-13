@@ -22,6 +22,8 @@ before the tide-clock runs out.
   Hourglass freeze + time, Tide Boots, Lantern Oil, Heart).
 - **Timed and counted**: tide-clock, step counter, score, hearts and a
   sprint stamina bar on the HUD at all times.
+- **Combo chains**: pickups chained inside 6 seconds multiply score up to
+  x5, with particle bursts, floating score popups and screen shake on hits.
 - **3 modes**: Campaign, Time Trial (65% clock, double score), Endless.
 - Keyboard (WASD/arrows, SHIFT sprint, P pause, M mute, R restart) and
   mouse (click a tile or the chart to auto-walk there by A*).

@@ -6,6 +6,7 @@ import { LEVELS, MODES, ENEMY_TYPES, TILE, MAZE_X, MAZE_Y, endlessLevel } from '
 import { buildDepth, astar, keyOf, isOpen } from './maze.js';
 import { drawGame, fmtTime } from './render.js';
 import { SoundEngine } from './audio.js';
+import { makeEffects, burst, ring, popup, shake, comboHit, updateEffects } from './effects.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -45,6 +46,7 @@ const state = {
   bestScore: progress.bestScore || 0,
   clearLines: [], overLines: [], victoryLines: [],
   portalCooldown: 0, trapCooldown: 0, lastTile: '',
+  fx: makeEffects(),
 };
 
 function say(msg, seconds = 3.2) { state.msg = msg; state.msgT = seconds; }
@@ -110,10 +112,17 @@ function revealAround() {
   }
 }
 
-function addScore(points) {
-  const total = state.mode === 'timetrial' ? points * 2 : points;
+function addScore(points, at = null, label = '') {
+  const mult = at ? comboHit(state.fx) : 1;
+  const total = (state.mode === 'timetrial' ? points * 2 : points) * mult;
   state.score += total;
   state.runScore = state.score;
+  if (at) {
+    popup(state.fx, at.x, at.y - 0.7,
+      `+${total}${mult > 1 ? `  COMBO x${mult}` : ''}${label ? ' ' + label : ''}`,
+      mult > 1 ? '#7ee0c3' : '#ffd166', mult > 1 ? 24 : 20);
+  }
+  return total;
 }
 
 function collide(nx, ny) {
@@ -130,6 +139,9 @@ function hurtPlayer(cause) {
   if (p.invuln > 0) return;
   p.hearts -= 1;
   p.invuln = 2.2;
+  burst(state.fx, p.x, p.y, 'hurt', 34, 1.3);
+  shake(state.fx, 0.4);
+  state.fx.combo = 0; state.fx.comboT = 0;
   state.timeLeft = Math.max(0, state.timeLeft - 10);
   sound.hurt();
   if (p.hearts <= 0) { gameOver(cause); return; }
@@ -157,6 +169,8 @@ function gameOver(cause) {
 function clearDepth() {
   const timeBonus = Math.round(state.timeLeft) * 10;
   addScore(1000 + timeBonus);
+  burst(state.fx, state.player.x, state.player.y, 'gold', 70, 1.7);
+  ring(state.fx, state.player.x, state.player.y, '#7ee0c3', 40);
   state.runTime += state.elapsed;
   state.runSteps += state.steps;
   if (state.mode !== 'endless') {
@@ -194,7 +208,9 @@ function checkPickups() {
     if (!seal.taken && seal.x === tx && seal.y === ty) {
       seal.taken = true;
       p.sealsGot += 1;
-      addScore(250);
+      addScore(250, p, 'SEAL');
+      burst(state.fx, p.x, p.y, 'gold', 40, 1.25);
+      ring(state.fx, p.x, p.y);
       sound.seal();
       say(p.sealsGot >= d.seals.length
         ? 'Every seal recovered — the EXIT arch is lit! Go!'
@@ -203,7 +219,8 @@ function checkPickups() {
   }
   if (d.key && !p.hasKey && !state.gateOpen && d.key.x === tx && d.key.y === ty) {
     p.hasKey = true;
-    addScore(150);
+    addScore(150, p, 'KEY');
+    burst(state.fx, p.x, p.y, 'gold', 26, 1);
     sound.key();
     say('Brass key in hand. The locked gate will open for you.');
   }
@@ -212,7 +229,9 @@ function checkPickups() {
     if (near) {
       state.gateOpen = true;
       d.grid[d.gate.y][d.gate.x] = 0;
-      addScore(200);
+      addScore(200, p, 'GATE OPEN');
+      burst(state.fx, d.gate.x + 0.5, d.gate.y + 0.5, 'tide', 36, 1.2);
+      shake(state.fx, 0.22);
       sound.gate();
       say('The brass gate grinds open (+200).');
     }
@@ -220,7 +239,8 @@ function checkPickups() {
   for (const pu of d.powerups) {
     if (pu.taken || pu.x !== tx || pu.y !== ty) continue;
     pu.taken = true;
-    addScore(100);
+    addScore(100, p);
+    burst(state.fx, p.x, p.y, 'tide', 30, 1.1);
     sound.powerup();
     if (pu.id === 'compass') { state.effects.compass = 8; say('Compass! The true path to the EXIT glows gold.'); }
     if (pu.id === 'hourglass') { state.effects.freeze = 5; state.timeLeft += 15; say('Hourglass! +15s and every hunter freezes.'); }
@@ -234,6 +254,9 @@ function checkPickups() {
       const other = d.portals[1 - idx];
       p.x = other.x + 0.5;
       p.y = other.y + 0.5;
+      burst(state.fx, tx + 0.5, ty + 0.5, 'tide', 30, 1.2);
+      burst(state.fx, p.x, p.y, 'tide', 30, 1.2);
+      ring(state.fx, p.x, p.y, '#7ee0c3');
       state.portalCooldown = 1.2;
       state.autoPath = null;
       state.waypoint = null;
@@ -248,6 +271,9 @@ function checkPickups() {
       trap.sprung = 0.8;
       state.trapCooldown = 1.4;
       state.timeLeft = Math.max(0, state.timeLeft - 8);
+      burst(state.fx, p.x, p.y, 'hurt', 22, 1);
+      shake(state.fx, 0.28);
+      popup(state.fx, p.x, p.y - 0.7, '-8s SPIKES!', '#ff5d73', 20);
       sound.trap();
       say('Spike trap! −8s while you wrench free.');
     }
@@ -381,6 +407,7 @@ function handleAction(action) {
 
 // ---------- update ----------
 function update(dt) {
+  if (!state.frozen) updateEffects(state.fx, dt);
   if (state.frozen || state.paused || state.screen !== 'play') return;
   const p = state.player;
   state.elapsed += dt;
@@ -519,6 +546,14 @@ function stageShot(name) {
   state.elapsed = name === 'deep' ? 194 : 83;
   state.steps = name === 'deep' ? 412 : 213;
   state.score = name === 'deep' ? 9320 : 4850;
+  // juice mid-flight, exactly as a pickup chain looks in play
+  state.fx.combo = 3; state.fx.comboT = 4.2; state.fx.bestCombo = 3;
+  burst(state.fx, p.x, p.y, 'gold', 30, 1.5);
+  ring(state.fx, p.x, p.y);
+  burst(state.fx, lastSeal.x + 0.5, lastSeal.y + 0.5, 'tide', 18, 1.1);
+  popup(state.fx, p.x - 1.2, p.y - 1.6, '+750  COMBO x3 SEAL', '#7ee0c3', 25);
+  popup(state.fx, p.x - 0.6, p.y - 2.7, '+300  COMBO x3', '#ffd166', 20);
+  for (let i = 0; i < 8; i++) updateEffects(state.fx, 0.045);
   state.bannerT = 0;
   state.msg = name === 'deep'
     ? 'Hourglass! Hunters frozen — one seal left, then the EXIT.'

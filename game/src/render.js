@@ -6,6 +6,7 @@ import {
   PANEL_X, PANEL_W, LEVELS, MODES, ENEMY_TYPES, POWERUPS, PALETTE,
 } from './config.js';
 import { keyOf } from './maze.js';
+import { shakeOffset } from './effects.js';
 
 const P = PALETTE;
 
@@ -30,16 +31,46 @@ export const fmtTime = (s) => {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 };
 
-function drawBackground(ctx) {
+function drawBackground(ctx, t = 0) {
   const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-  g.addColorStop(0, '#0a2033');
+  g.addColorStop(0, '#0d2a42');
+  g.addColorStop(0.55, '#0a2033');
   g.addColorStop(1, '#050f18');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  // god-rays slanting through the water, swaying slowly
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 6; i++) {
+    const sway = Math.sin(t * 0.35 + i * 1.7) * 46;
+    const x = 90 + i * 215 + sway;
+    const ray = ctx.createLinearGradient(x, 0, x + 190, VIEW_H);
+    ray.addColorStop(0, 'rgba(126,224,195,0.10)');
+    ray.addColorStop(1, 'rgba(126,224,195,0)');
+    ctx.fillStyle = ray;
+    ctx.beginPath();
+    ctx.moveTo(x, -20); ctx.lineTo(x + 74, -20);
+    ctx.lineTo(x + 265, VIEW_H + 20); ctx.lineTo(x + 130, VIEW_H + 20);
+    ctx.closePath(); ctx.fill();
+  }
+  // drifting plankton motes
+  for (let i = 0; i < 70; i++) {
+    const mx = (hash2(i, 7) * VIEW_W + t * (4 + hash2(i, 3) * 9)) % VIEW_W;
+    const my = (hash2(i, 11) * VIEW_H + Math.sin(t * 0.7 + i) * 9 + VIEW_H) % VIEW_H;
+    ctx.fillStyle = `rgba(207,232,239,${0.10 + hash2(i, 5) * 0.22})`;
+    ctx.beginPath(); ctx.arc(mx, my, 1 + hash2(i, 13) * 1.9, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
   ctx.strokeStyle = 'rgba(120,180,200,0.05)';
   ctx.lineWidth = 1;
   for (let x = 0; x < VIEW_W; x += 44) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, VIEW_H); ctx.stroke(); }
   for (let y = 0; y < VIEW_H; y += 44) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(VIEW_W, y); ctx.stroke(); }
+  // vignette
+  const v = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.42, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.72);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(1, 'rgba(2,7,12,0.5)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 }
 
 function button(ctx, state, x, y, w, h, label, action, opts = {}) {
@@ -406,6 +437,45 @@ function drawMaze(ctx, state, t) {
       }
     }
   }
+
+  // particles + score popups ride above the fog
+  if (state.fx) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of state.fx.particles) {
+      const [px, py] = toPx(p.x, p.y);
+      const fade = 1 - p.life / p.maxLife;
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = p.color;
+      if (p.shape === 'star') {
+        drawSealIcon(ctx, px, py, p.size * 1.7, t + p.x);
+      } else {
+        ctx.beginPath(); ctx.arc(px, py, p.size * (0.5 + fade * 0.7), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+    for (const p of state.fx.popups) {
+      const [rawX, py] = toPx(p.x, p.y);
+      const px = Math.max(MAZE_X + 150, Math.min(MAZE_X + VIEW_TILES_X * TILE - 150, rawX));
+      const fade = Math.min(1, (1.35 - p.life) / 0.45);
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = 6;
+      text(ctx, p.text, px, py, p.size, p.color, 'center', '900');
+      ctx.restore();
+    }
+    if (state.fx.combo >= 2 && state.fx.comboT > 0) {
+      const label = `COMBO x${Math.min(5, state.fx.combo)}`;
+      ctx.fillStyle = 'rgba(7,19,28,0.82)';
+      rr(ctx, MAZE_X + 12, MAZE_Y + 12, 168, 40, 10); ctx.fill();
+      ctx.strokeStyle = '#7ee0c3'; ctx.lineWidth = 2;
+      rr(ctx, MAZE_X + 12, MAZE_Y + 12, 168, 40, 10); ctx.stroke();
+      text(ctx, label, MAZE_X + 96, MAZE_Y + 27, 20, '#7ee0c3', 'center', '900');
+      ctx.fillStyle = 'rgba(126,224,195,0.35)';
+      ctx.fillRect(MAZE_X + 22, MAZE_Y + 42, 148 * Math.min(1, state.fx.comboT / 6), 4);
+    }
+  }
   ctx.restore();
 }
 
@@ -535,7 +605,7 @@ function drawFooter(ctx, state) {
 
 // ---------- screens ----------
 function drawMenu(ctx, state, t) {
-  drawBackground(ctx);
+  drawBackground(ctx, t);
   drawSealIcon(ctx, 640, 74, 30, t);
   text(ctx, 'TIDEGLASS CARTOGRAPHER', 640, 138, 54, P.cream, 'center', '800', 'Georgia, serif');
   text(ctx, '12 depths · 3 hunter kinds (A* stalkers!) · locked gates · portals · spike traps · 5 power-ups',
@@ -598,9 +668,13 @@ function overlay(ctx, title, titleColor, lines, state, buttons) {
 export function drawGame(ctx, state, t) {
   state.buttons = [];
   if (state.screen === 'menu') { drawMenu(ctx, state, t); return; }
-  drawBackground(ctx);
+  drawBackground(ctx, t);
+  const sh = state.fx ? shakeOffset(state.fx, t) : { x: 0, y: 0 };
+  ctx.save();
+  ctx.translate(sh.x, sh.y);
   drawHud(ctx, state);
   drawMaze(ctx, state, t);
+  ctx.restore();
   drawPanel(ctx, state, t);
   drawFooter(ctx, state);
 
